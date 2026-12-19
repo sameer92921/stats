@@ -42,17 +42,22 @@ struct SharedState {
     tx: Sender<ControlMsg>,
 }
 
+struct StatusItemHandle {
+    item: Retained<NSStatusItem>,
+    summary_items: Vec<Retained<NSMenuItem>>,
+}
+
 struct UiHandles {
-    cpu_item: Retained<NSStatusItem>,
-    gpu_item: Retained<NSStatusItem>,
-    ram_item: Retained<NSStatusItem>,
-    disk_item: Retained<NSStatusItem>,
-    net_item: Retained<NSStatusItem>,
-    sensors_item: Retained<NSStatusItem>,
-    battery_item: Retained<NSStatusItem>,
-    bluetooth_item: Retained<NSStatusItem>,
-    clock_item: Retained<NSStatusItem>,
-    remote_item: Retained<NSStatusItem>,
+    cpu_item: StatusItemHandle,
+    gpu_item: StatusItemHandle,
+    ram_item: StatusItemHandle,
+    disk_item: StatusItemHandle,
+    net_item: StatusItemHandle,
+    sensors_item: StatusItemHandle,
+    battery_item: StatusItemHandle,
+    bluetooth_item: StatusItemHandle,
+    clock_item: StatusItemHandle,
+    remote_item: StatusItemHandle,
 
     window: Retained<NSWindow>,
     tab_view: Retained<NSTabView>,
@@ -294,16 +299,13 @@ impl AppController {
             return;
         };
 
-        // Visibility & live titles for each NSStatusItem
+        // Visibility & live titles for each NSStatusItem (updated in-place, never recreating NSMenu!)
         update_status_item(
             mtm,
             &h.cpu_item,
             cfg.menu_bar.cpu,
             &format!("CPU {:.0}%", snap.cpu.total_pct),
             &cpu_summary(snap),
-            self,
-            sel!(openCpuTab:),
-            false,
         );
         update_status_item(
             mtm,
@@ -311,9 +313,6 @@ impl AppController {
             cfg.menu_bar.gpu,
             &format!("GPU {:.0}%", snap.gpu.utilization_pct),
             &gpu_summary(snap),
-            self,
-            sel!(openGpuTab:),
-            false,
         );
         update_status_item(
             mtm,
@@ -321,9 +320,6 @@ impl AppController {
             cfg.menu_bar.ram,
             &format!("RAM {:.0}%", snap.ram.used_pct),
             &ram_summary(snap),
-            self,
-            sel!(openRamTab:),
-            false,
         );
         update_status_item(
             mtm,
@@ -331,9 +327,6 @@ impl AppController {
             cfg.menu_bar.disk,
             &format!("SSD {:.0}%", snap.disk.primary_used_pct),
             &disk_summary(snap),
-            self,
-            sel!(openDiskTab:),
-            false,
         );
         update_status_item(
             mtm,
@@ -345,9 +338,6 @@ impl AppController {
                 format_speed_short(snap.net.upload_bps)
             ),
             &net_menu_summary(snap),
-            self,
-            sel!(openNetTab:),
-            true,
         );
         let temp_str = snap
             .sensors
@@ -360,9 +350,6 @@ impl AppController {
             cfg.menu_bar.sensors,
             &temp_str,
             &sensors_summary(snap),
-            self,
-            sel!(openSensorsTab:),
-            false,
         );
         let bat_str = if snap.battery.present {
             let bolt = if snap.battery.is_charging { "⚡" } else { "" };
@@ -376,9 +363,6 @@ impl AppController {
             cfg.menu_bar.battery,
             &bat_str,
             &battery_summary(snap),
-            self,
-            sel!(openBatteryTab:),
-            false,
         );
         update_status_item(
             mtm,
@@ -386,9 +370,6 @@ impl AppController {
             cfg.menu_bar.bluetooth,
             &format!("BT {}", snap.bluetooth.connected_count),
             &bluetooth_summary(snap),
-            self,
-            sel!(openBluetoothTab:),
-            false,
         );
         update_status_item(
             mtm,
@@ -396,9 +377,6 @@ impl AppController {
             cfg.menu_bar.clock,
             &snap.clock.local_time_short,
             &clock_summary(snap),
-            self,
-            sel!(openClockTab:),
-            false,
         );
         update_status_item(
             mtm,
@@ -406,9 +384,6 @@ impl AppController {
             cfg.menu_bar.remote,
             if snap.remote.running { "API ON" } else { "API OFF" },
             &remote_summary(snap),
-            self,
-            sel!(openRemoteTab:),
-            false,
         );
 
         // Refresh Dashboard text panels only when window is visible
@@ -494,9 +469,11 @@ pub fn run_gui(initial_config: AppConfig) {
     let handles = build_ui(mtm, &controller, &initial_config);
     *controller.ivars().handles.borrow_mut() = Some(handles);
     controller.refresh_ui();
+    // Show the dashboard window on launch so the user immediately sees Stats active
+    controller.show_window(0);
 
-    // Schedule 1-second UI refresh timer on main run loop
-    let _timer = unsafe {
+    // Schedule 1-second UI refresh timer on main run loop (keep alive for entire process)
+    let _keep_timer = unsafe {
         NSTimer::scheduledTimerWithTimeInterval_target_selector_userInfo_repeats(
             1.0,
             &controller,
@@ -507,22 +484,26 @@ pub fn run_gui(initial_config: AppConfig) {
     };
 
     app.run();
+    drop(_keep_timer);
 }
 
 fn build_ui(mtm: MainThreadMarker, target: &AppController, cfg: &AppConfig) -> UiHandles {
     let status_bar = NSStatusBar::systemStatusBar();
-    let make_item = || status_bar.statusItemWithLength(NSVariableStatusItemLength);
+    let make_item = |open_sel: objc2::runtime::Sel, include_net_actions: bool| {
+        let item = status_bar.statusItemWithLength(NSVariableStatusItemLength);
+        create_persistent_status_menu(mtm, item, target, open_sel, include_net_actions)
+    };
 
-    let cpu_item = make_item();
-    let gpu_item = make_item();
-    let ram_item = make_item();
-    let disk_item = make_item();
-    let net_item = make_item();
-    let sensors_item = make_item();
-    let battery_item = make_item();
-    let bluetooth_item = make_item();
-    let clock_item = make_item();
-    let remote_item = make_item();
+    let cpu_item = make_item(sel!(openCpuTab:), false);
+    let gpu_item = make_item(sel!(openGpuTab:), false);
+    let ram_item = make_item(sel!(openRamTab:), false);
+    let disk_item = make_item(sel!(openDiskTab:), false);
+    let net_item = make_item(sel!(openNetTab:), true);
+    let sensors_item = make_item(sel!(openSensorsTab:), false);
+    let battery_item = make_item(sel!(openBatteryTab:), false);
+    let bluetooth_item = make_item(sel!(openBluetoothTab:), false);
+    let clock_item = make_item(sel!(openClockTab:), false);
+    let remote_item = make_item(sel!(openRemoteTab:), false);
 
     let style = NSWindowStyleMask::Titled
         | NSWindowStyleMask::Closable
@@ -925,40 +906,30 @@ fn set_label(label: &NSTextField, text: &str) {
     label.setStringValue(&NSString::from_str(text));
 }
 
-#[allow(clippy::too_many_arguments)]
-fn update_status_item(
+const MENU_SUMMARY_LINES: usize = 12;
+
+fn create_persistent_status_menu(
     mtm: MainThreadMarker,
-    item: &NSStatusItem,
-    visible: bool,
-    title: &str,
-    summary_text: &str,
+    item: Retained<NSStatusItem>,
     target: &AppController,
     open_sel: objc2::runtime::Sel,
     include_net_actions: bool,
-) {
-    item.setVisible(visible);
-    if !visible {
-        return;
-    }
-    if let Some(btn) = item.button(mtm) {
-        btn.setTitle(&NSString::from_str(title));
-        btn.setFont(Some(&NSFont::monospacedDigitSystemFontOfSize_weight(
-            12.0, 0.0,
-        )));
-    }
-
+) -> StatusItemHandle {
     let menu = NSMenu::initWithTitle(mtm.alloc(), &NSString::from_str("Stats"));
-    for line in summary_text.lines().take(20) {
+    let mut summary_items = Vec::with_capacity(MENU_SUMMARY_LINES);
+    for _ in 0..MENU_SUMMARY_LINES {
         let mi = unsafe {
             NSMenuItem::initWithTitle_action_keyEquivalent(
                 mtm.alloc(),
-                &NSString::from_str(line),
+                &NSString::from_str(""),
                 None,
                 &NSString::from_str(""),
             )
         };
         mi.setEnabled(false);
+        mi.setHidden(true);
         menu.addItem(&mi);
+        summary_items.push(mi);
     }
 
     menu.addItem(&NSMenuItem::separatorItem(mtm));
@@ -1035,6 +1006,41 @@ fn update_status_item(
 
     item.setMenu(Some(&menu));
     let _ = Bool::YES;
+    StatusItemHandle {
+        item,
+        summary_items,
+    }
+}
+
+fn update_status_item(
+    mtm: MainThreadMarker,
+    handle: &StatusItemHandle,
+    visible: bool,
+    title: &str,
+    summary_text: &str,
+) {
+    if handle.item.isVisible() != visible {
+        handle.item.setVisible(visible);
+    }
+    if !visible {
+        return;
+    }
+    if let Some(btn) = handle.item.button(mtm) {
+        btn.setTitle(&NSString::from_str(title));
+        btn.setFont(Some(&NSFont::monospacedDigitSystemFontOfSize_weight(
+            12.0, 0.0,
+        )));
+    }
+
+    let lines: Vec<&str> = summary_text.lines().collect();
+    for (idx, mi) in handle.summary_items.iter().enumerate() {
+        if let Some(line) = lines.get(idx) {
+            mi.setTitle(&NSString::from_str(line));
+            mi.setHidden(false);
+        } else {
+            mi.setHidden(true);
+        }
+    }
 }
 
 fn overview_text(s: &TelemetrySnapshot) -> String {
