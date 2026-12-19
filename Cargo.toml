@@ -1,0 +1,66 @@
+[package]
+name = "stats"
+version = "3.0.0"
+edition = "2021"
+description = "macOS system monitor in your menu bar — rewritten in Rust with per-app cumulative and daily network usage tracking."
+license = "MIT"
+repository = "https://github.com/sameer92921/stats"
+
+[[bin]]
+name = "stats"
+path = "src/main.rs"
+
+[dependencies]
+chrono = { version = "0.4", features = ["serde"] }
+dirs = "6"
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", features = [
+    "NSArray",
+    "NSAttributedString",
+    "NSBundle",
+    "NSDate",
+    "NSDictionary",
+    "NSGeometry",
+    "NSObject",
+    "NSRunLoop",
+    "NSString",
+    "NSThread",
+    "NSTimer",
+    "NSValue",
+] }
+objc2-app-kit = { version = "0.3", features = [
+    "NSAppearance",
+    "NSApplication",
+    "NSBezierPath",
+    "NSButton",
+    "NSColor",
+    "NSControl",
+    "NSFont",
+    "NSGraphics",
+    "NSGraphicsContext",
+    "NSImage",
+    "NSMenu",
+    "NSMenuItem",
+    "NSPanel",
+    "NSProgressIndicator",
+    "NSResponder",
+    "NSScrollView",
+    "NSSegmentedControl",
+    "NSStatusBar",
+    "NSStatusBarButton",
+    "NSStatusItem",
+    "NSTabView",
+    "NSTabViewItem",
+    "NSTextField",
+    "NSView",
+    "NSVisualEffectView",
+    "NSWindow",
+] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true
