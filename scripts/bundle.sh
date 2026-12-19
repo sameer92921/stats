@@ -37,5 +37,9 @@ if [ "${1:-}" = "--install" ]; then
   echo "Installing to ${INSTALL_DIR}..."
   rm -rf "${INSTALL_DIR}"
   cp -R "${BUNDLE_DIR}" "${INSTALL_DIR}"
+  if [ -d "/opt/homebrew/bin" ]; then
+    ln -sf "${INSTALL_DIR}/Contents/MacOS/Stats" "/opt/homebrew/bin/stats"
+    echo "Linked CLI: /opt/homebrew/bin/stats"
+  fi
   echo "Installed ${INSTALL_DIR}!"
 fi
