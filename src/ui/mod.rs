@@ -48,7 +48,6 @@ struct UiHandles {
     ram_item: StatusItemHandle,
     disk_item: StatusItemHandle,
     net_item: StatusItemHandle,
-    battery_item: StatusItemHandle,
 
     window: Retained<NSWindow>,
     canvas: Retained<StatsCanvasView>,
@@ -63,7 +62,6 @@ struct UiHandles {
     chk_ram: Retained<NSButton>,
     chk_disk: Retained<NSButton>,
     chk_net: Retained<NSButton>,
-    chk_battery: Retained<NSButton>,
     chk_group_helpers: Retained<NSButton>,
 }
 
@@ -186,7 +184,7 @@ define_class!(
                 cfg.menu_bar.ram = is_checked(&h.chk_ram);
                 cfg.menu_bar.disk = is_checked(&h.chk_disk);
                 cfg.menu_bar.net = is_checked(&h.chk_net);
-                cfg.menu_bar.battery = is_checked(&h.chk_battery);
+                cfg.menu_bar.battery = false;
                 cfg.net_group_helpers = is_checked(&h.chk_group_helpers);
                 cfg.save();
                 cfg
@@ -274,30 +272,6 @@ impl AppController {
                 format_speed_short(snap.net.upload_bps)
             ),
             &net_menu(snap),
-        );
-        let bat_str = if snap.battery.present {
-            format!(
-                "{}{:.0}%",
-                if snap.battery.is_charging { "⚡" } else { "" },
-                snap.battery.level_pct
-            )
-        } else {
-            "AC".to_string()
-        };
-        update_status_item(
-            mtm,
-            &h.battery_item,
-            cfg.menu_bar.battery,
-            &bat_str,
-            &format!(
-                "Battery: {} ({})",
-                bat_str,
-                if snap.battery.present {
-                    &snap.battery.state
-                } else {
-                    "AC"
-                }
-            ),
         );
 
         if h.window.isVisible() {
@@ -401,7 +375,6 @@ fn build_ui(mtm: MainThreadMarker, target: &AppController, cfg: &AppConfig) -> U
     let ram_item = make_item(sel!(openCpuRam:), false);
     let disk_item = make_item(sel!(openPowerDisk:), false);
     let net_item = make_item(sel!(openNet:), true);
-    let battery_item = make_item(sel!(openPowerDisk:), false);
 
     let win_w = 880.0;
     let win_h = 560.0;
@@ -449,7 +422,7 @@ fn build_ui(mtm: MainThreadMarker, target: &AppController, cfg: &AppConfig) -> U
         (Page::Overview, "  Overview", sel!(openOverview:)),
         (Page::Net, "  Data Usage", sel!(openNet:)),
         (Page::CpuRam, "  CPU & RAM", sel!(openCpuRam:)),
-        (Page::PowerDisk, "  Battery & Disk", sel!(openPowerDisk:)),
+        (Page::PowerDisk, "  Storage", sel!(openPowerDisk:)),
         (Page::Settings, "  Settings", sel!(openSettings:)),
     ];
 
@@ -572,9 +545,8 @@ fn build_ui(mtm: MainThreadMarker, target: &AppController, cfg: &AppConfig) -> U
     let chk_cpu = make_chk("CPU %", 24.0, win_h - 148.0, cfg.menu_bar.cpu);
     let chk_ram = make_chk("RAM %", 24.0, win_h - 180.0, cfg.menu_bar.ram);
     let chk_net = make_chk("Network Speed (↓ ↑)", 24.0, win_h - 212.0, cfg.menu_bar.net);
-    let chk_battery = make_chk("Battery %", 260.0, win_h - 148.0, cfg.menu_bar.battery);
-    let chk_disk = make_chk("Disk %", 260.0, win_h - 180.0, cfg.menu_bar.disk);
-    let chk_gpu = make_chk("GPU %", 260.0, win_h - 212.0, cfg.menu_bar.gpu);
+    let chk_disk = make_chk("Disk %", 260.0, win_h - 148.0, cfg.menu_bar.disk);
+    let chk_gpu = make_chk("GPU %", 260.0, win_h - 180.0, cfg.menu_bar.gpu);
 
     let opt_lbl = NSTextField::labelWithString(&NSString::from_str("Data Tracking"), mtm);
     opt_lbl.setFrame(NSRect::new(NSPoint::new(24.0, win_h - 266.0), NSSize::new(240.0, 20.0)));
@@ -605,7 +577,6 @@ fn build_ui(mtm: MainThreadMarker, target: &AppController, cfg: &AppConfig) -> U
         ram_item,
         disk_item,
         net_item,
-        battery_item,
         window,
         canvas,
         nav_buttons,
@@ -617,7 +588,6 @@ fn build_ui(mtm: MainThreadMarker, target: &AppController, cfg: &AppConfig) -> U
         chk_ram,
         chk_disk,
         chk_net,
-        chk_battery,
         chk_group_helpers,
     }
 }

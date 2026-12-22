@@ -320,17 +320,14 @@ fn draw_overview(s: &TelemetrySnapshot, w: f64, _h: f64) {
 
     let pad = 22.0;
     let gap = 12.0;
-    let cw = (w - pad * 2.0 - gap * 3.0) / 4.0;
+    let cw = (w - pad * 2.0 - gap * 2.0) / 3.0;
     let ch = 132.0;
     let y1 = 84.0;
 
-    let bat_pct = if s.battery.present { s.battery.level_pct } else { 100.0 };
-    let bat_sub = if s.battery.present { s.battery.state.clone() } else { "AC Power".to_string() };
     let kpis = [
         ("CPU", s.cpu.total_pct, format!("{} cores", s.cpu.logical_cores), c_blue()),
         ("MEMORY", s.ram.used_pct, format!("{} / {}", format_bytes(s.ram.used_bytes), format_bytes(s.ram.total_bytes)), c_green()),
         ("STORAGE", s.disk.primary_used_pct, format!("{} free", format_bytes(s.disk.primary_free_bytes)), c_amber()),
-        ("BATTERY", bat_pct, bat_sub, if bat_pct < 20.0 { c_coral() } else { c_teal() }),
     ];
 
     for (i, (label, pct, sub, col)) in kpis.iter().enumerate() {
@@ -581,45 +578,23 @@ fn draw_cpu_ram(s: &TelemetrySnapshot, w: f64, _h: f64) {
 }
 
 fn draw_power_disk(s: &TelemetrySnapshot, w: f64, _h: f64) {
-    draw_header("Battery & Disk", &format!("Thermal State: {}", s.sensors.thermal_state), w);
+    draw_header("Storage", &format!("Thermal State: {}", s.sensors.thermal_state), w);
     let pad = 22.0;
 
-    // Battery Card
-    draw_card(pad, 84.0, w - pad * 2.0, 152.0);
-    if s.battery.present {
-        let col = if s.battery.level_pct < 20.0 { c_coral() } else { c_green() };
-        draw_ring_gauge(pad + 84.0, 160.0, 44.0, s.battery.level_pct, 9.0, &col);
-        draw_text(&format!("Battery — {}", s.battery.state), pad + 156.0, 106.0, 15.0, true, &c_text());
-        let rows = [
-            ("Health", s.battery.health_pct.map(|v| format!("{:.1}%", v)).unwrap_or_else(|| "N/A".to_string())),
-            ("Cycles", s.battery.cycle_count.map(|v| v.to_string()).unwrap_or_else(|| "N/A".to_string())),
-            ("Temp", s.battery.temperature_c.map(|v| format!("{:.1}°C", v)).unwrap_or_else(|| "N/A".to_string())),
-            ("Power", s.battery.wattage_w.map(|v| format!("{:.1} W", v)).unwrap_or_else(|| "N/A".to_string())),
-        ];
-        for (i, (k, v)) in rows.iter().enumerate() {
-            let rx = pad + 156.0 + (i % 2) as f64 * 220.0;
-            let ry = 140.0 + (i / 2) as f64 * 32.0;
-            draw_text(k, rx, ry, 11.5, false, &c_muted());
-            draw_text(v, rx + 70.0, ry, 12.0, true, &c_text());
-        }
-    } else {
-        draw_text("No battery detected (AC / Desktop Mac).", pad + 20.0, 150.0, 13.0, false, &c_muted());
-    }
-
-    // Disk Volumes
-    let mut y = 250.0;
-    for v in s.disk.volumes.iter().take(3) {
-        draw_card(pad, y, w - pad * 2.0, 88.0);
-        draw_text(&v.name, pad + 16.0, y + 14.0, 14.0, true, &c_text());
+    let mut y = 86.0;
+    for v in s.disk.volumes.iter().take(4) {
+        draw_card(pad, y, w - pad * 2.0, 96.0);
+        draw_text(&v.name, pad + 16.0, y + 16.0, 15.0, true, &c_text());
+        draw_text(&v.mount_point, pad + 16.0, y + 38.0, 11.0, false, &c_muted());
         draw_text_right(
             &format!("{:.1}% used  •  {} free of {}", v.used_pct, format_bytes(v.free_bytes), format_bytes(v.total_bytes)),
             w - pad - 16.0,
-            y + 16.0,
-            11.5,
+            y + 18.0,
+            12.0,
             true,
             &c_amber(),
         );
-        draw_bar(pad + 16.0, y + 52.0, w - pad * 2.0 - 32.0, 12.0, v.used_pct / 100.0, &c_amber());
-        y += 100.0;
+        draw_bar(pad + 16.0, y + 64.0, w - pad * 2.0 - 32.0, 12.0, v.used_pct / 100.0, &c_amber());
+        y += 108.0;
     }
 }
