@@ -1,5 +1,4 @@
-//! Modern native macOS AppKit UI: NSStatusBar menu-bar items (persistent in-place menus)
-//! + sleek dark-mode sidebar dashboard rendered with custom CoreGraphics/NSBezierPath charts.
+//! Streamlined native macOS AppKit UI: clean menu bar items + 5-page dashboard.
 
 mod canvas;
 
@@ -12,10 +11,9 @@ use objc2::runtime::AnyObject;
 use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
     NSAppearance, NSAppearanceCustomization, NSAppearanceNameDarkAqua, NSApplication,
-    NSApplicationActivationPolicy,
-    NSBackingStoreType, NSBezelStyle, NSButton, NSColor, NSFont, NSMenu, NSMenuItem,
-    NSSegmentedControl, NSStatusBar, NSStatusItem, NSTextField, NSVariableStatusItemLength,
-    NSView, NSWindow, NSWindowStyleMask,
+    NSApplicationActivationPolicy, NSBackingStoreType, NSBezelStyle, NSButton, NSColor, NSFont,
+    NSMenu, NSMenuItem, NSSegmentedControl, NSStatusBar, NSStatusItem, NSTextField,
+    NSVariableStatusItemLength, NSView, NSWindow, NSWindowStyleMask,
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString, NSTimer};
 use std::cell::RefCell;
@@ -50,34 +48,23 @@ struct UiHandles {
     ram_item: StatusItemHandle,
     disk_item: StatusItemHandle,
     net_item: StatusItemHandle,
-    sensors_item: StatusItemHandle,
     battery_item: StatusItemHandle,
-    bluetooth_item: StatusItemHandle,
-    clock_item: StatusItemHandle,
-    remote_item: StatusItemHandle,
 
     window: Retained<NSWindow>,
     canvas: Retained<StatsCanvasView>,
     nav_buttons: Vec<(Page, Retained<NSButton>)>,
 
-    // Network toolbar overlay (shown only on Page::Net)
     net_toolbar: Retained<NSView>,
     net_mode_seg: Retained<NSSegmentedControl>,
 
-    // Settings overlay (shown only on Page::Settings)
     settings_panel: Retained<NSView>,
     chk_cpu: Retained<NSButton>,
     chk_gpu: Retained<NSButton>,
     chk_ram: Retained<NSButton>,
     chk_disk: Retained<NSButton>,
     chk_net: Retained<NSButton>,
-    chk_sensors: Retained<NSButton>,
     chk_battery: Retained<NSButton>,
-    chk_bluetooth: Retained<NSButton>,
-    chk_clock: Retained<NSButton>,
-    chk_remote: Retained<NSButton>,
     chk_group_helpers: Retained<NSButton>,
-    chk_remote_server: Retained<NSButton>,
 }
 
 struct AppControllerIvars {
@@ -108,52 +95,24 @@ define_class!(
             self.refresh_ui();
         }
 
-        #[unsafe(method(openDashboard:))]
-        fn open_dashboard(&self, _sender: *mut AnyObject) {
+        #[unsafe(method(openOverview:))]
+        fn open_overview(&self, _sender: *mut AnyObject) {
             self.show_page(Page::Overview);
         }
-        #[unsafe(method(openCpuTab:))]
-        fn open_cpu_tab(&self, _sender: *mut AnyObject) {
-            self.show_page(Page::Cpu);
-        }
-        #[unsafe(method(openGpuTab:))]
-        fn open_gpu_tab(&self, _sender: *mut AnyObject) {
-            self.show_page(Page::Gpu);
-        }
-        #[unsafe(method(openRamTab:))]
-        fn open_ram_tab(&self, _sender: *mut AnyObject) {
-            self.show_page(Page::Ram);
-        }
-        #[unsafe(method(openDiskTab:))]
-        fn open_disk_tab(&self, _sender: *mut AnyObject) {
-            self.show_page(Page::Disk);
-        }
-        #[unsafe(method(openNetTab:))]
-        fn open_net_tab(&self, _sender: *mut AnyObject) {
+        #[unsafe(method(openNet:))]
+        fn open_net(&self, _sender: *mut AnyObject) {
             self.show_page(Page::Net);
         }
-        #[unsafe(method(openSensorsTab:))]
-        fn open_sensors_tab(&self, _sender: *mut AnyObject) {
-            self.show_page(Page::Sensors);
+        #[unsafe(method(openCpuRam:))]
+        fn open_cpu_ram(&self, _sender: *mut AnyObject) {
+            self.show_page(Page::CpuRam);
         }
-        #[unsafe(method(openBatteryTab:))]
-        fn open_battery_tab(&self, _sender: *mut AnyObject) {
-            self.show_page(Page::Battery);
+        #[unsafe(method(openPowerDisk:))]
+        fn open_power_disk(&self, _sender: *mut AnyObject) {
+            self.show_page(Page::PowerDisk);
         }
-        #[unsafe(method(openBluetoothTab:))]
-        fn open_bluetooth_tab(&self, _sender: *mut AnyObject) {
-            self.show_page(Page::Bluetooth);
-        }
-        #[unsafe(method(openClockTab:))]
-        fn open_clock_tab(&self, _sender: *mut AnyObject) {
-            self.show_page(Page::Clock);
-        }
-        #[unsafe(method(openRemoteTab:))]
-        fn open_remote_tab(&self, _sender: *mut AnyObject) {
-            self.show_page(Page::Remote);
-        }
-        #[unsafe(method(openSettingsTab:))]
-        fn open_settings_tab(&self, _sender: *mut AnyObject) {
+        #[unsafe(method(openSettings:))]
+        fn open_settings(&self, _sender: *mut AnyObject) {
             self.show_page(Page::Settings);
         }
 
@@ -167,9 +126,8 @@ define_class!(
                 .map(|x| x.net_mode_seg.selectedSegment());
             if let Some(idx) = seg {
                 self.ivars().state.borrow_mut().net_mode = match idx {
-                    0 => NetViewMode::AllTime,
-                    1 => NetViewMode::Today,
-                    2 => NetViewMode::Live,
+                    0 => NetViewMode::Today,
+                    1 => NetViewMode::AllTime,
                     _ => NetViewMode::DailyHistory,
                 };
             }
@@ -187,7 +145,7 @@ define_class!(
                 }
             }
             if let Some(h) = self.ivars().handles.borrow().as_ref() {
-                h.net_mode_seg.setSelectedSegment(3);
+                h.net_mode_seg.setSelectedSegment(2);
             }
             self.refresh_ui();
         }
@@ -202,7 +160,7 @@ define_class!(
                 }
             }
             if let Some(h) = self.ivars().handles.borrow().as_ref() {
-                h.net_mode_seg.setSelectedSegment(3);
+                h.net_mode_seg.setSelectedSegment(2);
             }
             self.refresh_ui();
         }
@@ -228,13 +186,8 @@ define_class!(
                 cfg.menu_bar.ram = is_checked(&h.chk_ram);
                 cfg.menu_bar.disk = is_checked(&h.chk_disk);
                 cfg.menu_bar.net = is_checked(&h.chk_net);
-                cfg.menu_bar.sensors = is_checked(&h.chk_sensors);
                 cfg.menu_bar.battery = is_checked(&h.chk_battery);
-                cfg.menu_bar.bluetooth = is_checked(&h.chk_bluetooth);
-                cfg.menu_bar.clock = is_checked(&h.chk_clock);
-                cfg.menu_bar.remote = is_checked(&h.chk_remote);
                 cfg.net_group_helpers = is_checked(&h.chk_group_helpers);
-                cfg.remote_enabled = is_checked(&h.chk_remote_server);
                 cfg.save();
                 cfg
             };
@@ -251,8 +204,7 @@ define_class!(
         #[unsafe(method(onQuit:))]
         fn on_quit(&self, _sender: *mut AnyObject) {
             let mtm = MainThreadMarker::from(self);
-            let app = NSApplication::sharedApplication(mtm);
-            app.terminate(None);
+            NSApplication::sharedApplication(mtm).terminate(None);
         }
     }
 );
@@ -280,34 +232,37 @@ impl AppController {
             return;
         };
 
-        // Persistent menu bar status items
         update_status_item(
             mtm,
             &h.cpu_item,
             cfg.menu_bar.cpu,
             &format!("CPU {:.0}%", snap.cpu.total_pct),
-            &cpu_summary(snap),
+            &cpu_menu(snap),
         );
         update_status_item(
             mtm,
             &h.gpu_item,
             cfg.menu_bar.gpu,
             &format!("GPU {:.0}%", snap.gpu.utilization_pct),
-            &gpu_summary(snap),
+            &format!("GPU: {:.1}% ({})", snap.gpu.utilization_pct, snap.gpu.name),
         );
         update_status_item(
             mtm,
             &h.ram_item,
             cfg.menu_bar.ram,
             &format!("RAM {:.0}%", snap.ram.used_pct),
-            &ram_summary(snap),
+            &ram_menu(snap),
         );
         update_status_item(
             mtm,
             &h.disk_item,
             cfg.menu_bar.disk,
             &format!("SSD {:.0}%", snap.disk.primary_used_pct),
-            &disk_summary(snap),
+            &format!(
+                "Disk: {:.1}% used\n{} free",
+                snap.disk.primary_used_pct,
+                format_bytes(snap.disk.primary_free_bytes)
+            ),
         );
         update_status_item(
             mtm,
@@ -318,23 +273,14 @@ impl AppController {
                 format_speed_short(snap.net.download_bps),
                 format_speed_short(snap.net.upload_bps)
             ),
-            &net_menu_summary(snap),
-        );
-        let temp_str = snap
-            .sensors
-            .max_temp_c
-            .map(|t| format!("{:.0}°C", t))
-            .unwrap_or_else(|| "T --".to_string());
-        update_status_item(
-            mtm,
-            &h.sensors_item,
-            cfg.menu_bar.sensors,
-            &temp_str,
-            &sensors_summary(snap),
+            &net_menu(snap),
         );
         let bat_str = if snap.battery.present {
-            let bolt = if snap.battery.is_charging { "⚡" } else { "" };
-            format!("{}{:.0}%", bolt, snap.battery.level_pct)
+            format!(
+                "{}{:.0}%",
+                if snap.battery.is_charging { "⚡" } else { "" },
+                snap.battery.level_pct
+            )
         } else {
             "AC".to_string()
         };
@@ -343,31 +289,17 @@ impl AppController {
             &h.battery_item,
             cfg.menu_bar.battery,
             &bat_str,
-            &battery_summary(snap),
-        );
-        update_status_item(
-            mtm,
-            &h.bluetooth_item,
-            cfg.menu_bar.bluetooth,
-            &format!("BT {}", snap.bluetooth.connected_count),
-            &bluetooth_summary(snap),
-        );
-        update_status_item(
-            mtm,
-            &h.clock_item,
-            cfg.menu_bar.clock,
-            &snap.clock.local_time_short,
-            &clock_summary(snap),
-        );
-        update_status_item(
-            mtm,
-            &h.remote_item,
-            cfg.menu_bar.remote,
-            if snap.remote.running { "API" } else { "OFF" },
-            &remote_summary(snap),
+            &format!(
+                "Battery: {} ({})",
+                bat_str,
+                if snap.battery.present {
+                    &snap.battery.state
+                } else {
+                    "AC"
+                }
+            ),
         );
 
-        // Update Dashboard when visible
         if h.window.isVisible() {
             h.net_toolbar.setHidden(st.page != Page::Net);
             h.settings_panel.setHidden(st.page != Page::Settings);
@@ -376,13 +308,12 @@ impl AppController {
                 let active = *p == st.page;
                 btn.setState(if active { 1 } else { 0 });
                 let tint = if active {
-                    NSColor::colorWithSRGBRed_green_blue_alpha(0.32, 0.62, 1.0, 1.0)
+                    NSColor::colorWithSRGBRed_green_blue_alpha(0.32, 0.63, 1.0, 1.0)
                 } else {
                     NSColor::colorWithSRGBRed_green_blue_alpha(0.82, 0.85, 0.90, 1.0)
                 };
                 btn.setContentTintColor(Some(&tint));
             }
-
             h.canvas
                 .update(st.page, snap.clone(), st.net_mode, st.selected_date_idx);
         }
@@ -430,7 +361,7 @@ pub fn run_gui(initial_config: AppConfig) {
             latest: first_snap,
             config: initial_config.clone(),
             page: Page::Overview,
-            net_mode: NetViewMode::AllTime,
+            net_mode: NetViewMode::Today,
             selected_date_idx: 0,
             tx: tx_ctrl,
         }),
@@ -465,29 +396,24 @@ fn build_ui(mtm: MainThreadMarker, target: &AppController, cfg: &AppConfig) -> U
         create_persistent_status_menu(mtm, item, target, open_sel, include_net_actions)
     };
 
-    let cpu_item = make_item(sel!(openCpuTab:), false);
-    let gpu_item = make_item(sel!(openGpuTab:), false);
-    let ram_item = make_item(sel!(openRamTab:), false);
-    let disk_item = make_item(sel!(openDiskTab:), false);
-    let net_item = make_item(sel!(openNetTab:), true);
-    let sensors_item = make_item(sel!(openSensorsTab:), false);
-    let battery_item = make_item(sel!(openBatteryTab:), false);
-    let bluetooth_item = make_item(sel!(openBluetoothTab:), false);
-    let clock_item = make_item(sel!(openClockTab:), false);
-    let remote_item = make_item(sel!(openRemoteTab:), false);
+    let cpu_item = make_item(sel!(openCpuRam:), false);
+    let gpu_item = make_item(sel!(openCpuRam:), false);
+    let ram_item = make_item(sel!(openCpuRam:), false);
+    let disk_item = make_item(sel!(openPowerDisk:), false);
+    let net_item = make_item(sel!(openNet:), true);
+    let battery_item = make_item(sel!(openPowerDisk:), false);
 
-    let win_w = 940.0;
-    let win_h = 600.0;
-    let sidebar_w = 172.0;
+    let win_w = 880.0;
+    let win_h = 560.0;
+    let sidebar_w = 164.0;
 
     let style = NSWindowStyleMask::Titled
         | NSWindowStyleMask::Closable
         | NSWindowStyleMask::Miniaturizable;
-    let rect = NSRect::new(NSPoint::new(180.0, 180.0), NSSize::new(win_w, win_h));
     let window = unsafe {
         NSWindow::initWithContentRect_styleMask_backing_defer(
             mtm.alloc(),
-            rect,
+            NSRect::new(NSPoint::new(200.0, 200.0), NSSize::new(win_w, win_h)),
             style,
             NSBackingStoreType::Buffered,
             false,
@@ -501,54 +427,35 @@ fn build_ui(mtm: MainThreadMarker, target: &AppController, cfg: &AppConfig) -> U
         }
     }
     window.setBackgroundColor(Some(&NSColor::colorWithSRGBRed_green_blue_alpha(
-        0.070, 0.075, 0.095, 1.0,
+        0.068, 0.072, 0.092, 1.0,
     )));
 
     let content = window.contentView().expect("window contentView");
 
-    // Left Sidebar
+    // Clean 5-item left sidebar
     let sidebar = NSView::initWithFrame(
         mtm.alloc(),
         NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(sidebar_w, win_h)),
     );
-    let brand = NSTextField::labelWithString(&NSString::from_str("◉  STATS"), mtm);
+    let brand = NSTextField::labelWithString(&NSString::from_str("◉  Stats"), mtm);
     brand.setFrame(NSRect::new(
         NSPoint::new(18.0, win_h - 46.0),
-        NSSize::new(140.0, 26.0),
+        NSSize::new(130.0, 26.0),
     ));
-    brand.setFont(Some(&NSFont::boldSystemFontOfSize(15.0)));
-    brand.setTextColor(Some(&NSColor::colorWithSRGBRed_green_blue_alpha(
-        0.95, 0.96, 1.0, 1.0,
-    )));
+    brand.setFont(Some(&NSFont::boldSystemFontOfSize(16.0)));
     sidebar.addSubview(&brand);
 
-    let sub_brand = NSTextField::labelWithString(&NSString::from_str("macOS • Rust 3.0"), mtm);
-    sub_brand.setFrame(NSRect::new(
-        NSPoint::new(20.0, win_h - 66.0),
-        NSSize::new(140.0, 16.0),
-    ));
-    sub_brand.setFont(Some(&NSFont::systemFontOfSize(10.5)));
-    sub_brand.setTextColor(Some(&NSColor::secondaryLabelColor()));
-    sidebar.addSubview(&sub_brand);
-
-    let nav_defs: [(Page, &str, objc2::runtime::Sel); 12] = [
-        (Page::Overview, "  Overview", sel!(openDashboard:)),
-        (Page::Cpu, "  CPU", sel!(openCpuTab:)),
-        (Page::Gpu, "  GPU", sel!(openGpuTab:)),
-        (Page::Ram, "  Memory", sel!(openRamTab:)),
-        (Page::Disk, "  Disk", sel!(openDiskTab:)),
-        (Page::Net, "  Network", sel!(openNetTab:)),
-        (Page::Sensors, "  Sensors", sel!(openSensorsTab:)),
-        (Page::Battery, "  Battery", sel!(openBatteryTab:)),
-        (Page::Bluetooth, "  Bluetooth", sel!(openBluetoothTab:)),
-        (Page::Clock, "  Clock", sel!(openClockTab:)),
-        (Page::Remote, "  Remote API", sel!(openRemoteTab:)),
-        (Page::Settings, "  Settings", sel!(openSettingsTab:)),
+    let nav_defs: [(Page, &str, objc2::runtime::Sel); 5] = [
+        (Page::Overview, "  Overview", sel!(openOverview:)),
+        (Page::Net, "  Data Usage", sel!(openNet:)),
+        (Page::CpuRam, "  CPU & RAM", sel!(openCpuRam:)),
+        (Page::PowerDisk, "  Battery & Disk", sel!(openPowerDisk:)),
+        (Page::Settings, "  Settings", sel!(openSettings:)),
     ];
 
     let mut nav_buttons = Vec::with_capacity(nav_defs.len());
     for (i, (page, title, action)) in nav_defs.iter().enumerate() {
-        let y = win_h - 108.0 - (i as f64) * 34.0;
+        let y = win_h - 94.0 - (i as f64) * 38.0;
         let btn = unsafe {
             NSButton::buttonWithTitle_target_action(
                 &NSString::from_str(title),
@@ -559,52 +466,46 @@ fn build_ui(mtm: MainThreadMarker, target: &AppController, cfg: &AppConfig) -> U
         };
         btn.setFrame(NSRect::new(
             NSPoint::new(10.0, y),
-            NSSize::new(sidebar_w - 20.0, 28.0),
+            NSSize::new(sidebar_w - 20.0, 30.0),
         ));
         btn.setBezelStyle(NSBezelStyle::AccessoryBarAction);
         btn.setAlignment(objc2_app_kit::NSTextAlignment::Left);
-        btn.setFont(Some(&NSFont::systemFontOfSize(12.5)));
+        btn.setFont(Some(&NSFont::systemFontOfSize(13.0)));
         sidebar.addSubview(&btn);
         nav_buttons.push((*page, btn));
     }
     content.addSubview(&sidebar);
 
-    // Main CoreGraphics Canvas
-    let canvas_frame = NSRect::new(
-        NSPoint::new(sidebar_w, 0.0),
-        NSSize::new(win_w - sidebar_w, win_h),
-    );
+    let content_w = win_w - sidebar_w;
     let initial_snap = target.ivars().state.borrow().latest.clone();
     let canvas = StatsCanvasView::new(
         mtm,
-        canvas_frame,
+        NSRect::new(NSPoint::new(sidebar_w, 0.0), NSSize::new(content_w, win_h)),
         CanvasState {
             page: Page::Overview,
             snap: initial_snap,
-            net_mode: NetViewMode::AllTime,
+            net_mode: NetViewMode::Today,
             selected_date_idx: 0,
         },
     );
     content.addSubview(&canvas);
 
-    // Network Toolbar Overlay (aligned with y = 74..108 in flipped canvas coords)
-    let net_w = win_w - sidebar_w;
+    // Data Usage Toolbar Overlay
     let net_toolbar = NSView::initWithFrame(
         mtm.alloc(),
         NSRect::new(
-            NSPoint::new(sidebar_w, win_h - 106.0),
-            NSSize::new(net_w, 34.0),
+            NSPoint::new(sidebar_w, win_h - 108.0),
+            NSSize::new(content_w, 34.0),
         ),
     );
     let seg = NSSegmentedControl::initWithFrame(
         mtm.alloc(),
-        NSRect::new(NSPoint::new(20.0, 3.0), NSSize::new(340.0, 28.0)),
+        NSRect::new(NSPoint::new(22.0, 3.0), NSSize::new(260.0, 28.0)),
     );
-    seg.setSegmentCount(4);
-    seg.setLabel_forSegment(&NSString::from_str("All Time"), 0);
-    seg.setLabel_forSegment(&NSString::from_str("Today"), 1);
-    seg.setLabel_forSegment(&NSString::from_str("Live Rate"), 2);
-    seg.setLabel_forSegment(&NSString::from_str("Daily"), 3);
+    seg.setSegmentCount(3);
+    seg.setLabel_forSegment(&NSString::from_str("Today"), 0);
+    seg.setLabel_forSegment(&NSString::from_str("All Time"), 1);
+    seg.setLabel_forSegment(&NSString::from_str("Daily"), 2);
     seg.setSelectedSegment(0);
     unsafe {
         seg.setTarget(Some(target));
@@ -615,59 +516,39 @@ fn build_ui(mtm: MainThreadMarker, target: &AppController, cfg: &AppConfig) -> U
     net_toolbar.addSubview(&make_btn(
         mtm,
         "◀",
-        NSRect::new(NSPoint::new(372.0, 3.0), NSSize::new(36.0, 28.0)),
+        NSRect::new(NSPoint::new(294.0, 3.0), NSSize::new(36.0, 28.0)),
         target,
         sel!(onPrevDate:),
     ));
     net_toolbar.addSubview(&make_btn(
         mtm,
         "▶",
-        NSRect::new(NSPoint::new(412.0, 3.0), NSSize::new(36.0, 28.0)),
+        NSRect::new(NSPoint::new(334.0, 3.0), NSSize::new(36.0, 28.0)),
         target,
         sel!(onNextDate:),
     ));
     net_toolbar.addSubview(&make_btn(
         mtm,
         "Reset Today",
-        NSRect::new(NSPoint::new(net_w - 222.0, 3.0), NSSize::new(98.0, 28.0)),
+        NSRect::new(NSPoint::new(content_w - 224.0, 3.0), NSSize::new(98.0, 28.0)),
         target,
         sel!(onResetToday:),
     ));
     net_toolbar.addSubview(&make_btn(
         mtm,
         "Reset All",
-        NSRect::new(NSPoint::new(net_w - 116.0, 3.0), NSSize::new(96.0, 28.0)),
+        NSRect::new(NSPoint::new(content_w - 118.0, 3.0), NSSize::new(96.0, 28.0)),
         target,
         sel!(onResetAll:),
     ));
     net_toolbar.setHidden(true);
     content.addSubview(&net_toolbar);
 
-    // Settings Panel Overlay
+    // Simple Settings Panel
     let settings_panel = NSView::initWithFrame(
         mtm.alloc(),
-        NSRect::new(NSPoint::new(sidebar_w, 0.0), NSSize::new(net_w, win_h)),
+        NSRect::new(NSPoint::new(sidebar_w, 0.0), NSSize::new(content_w, win_h - 74.0)),
     );
-    let hdr = NSTextField::labelWithString(&NSString::from_str("Settings"), mtm);
-    hdr.setFrame(NSRect::new(
-        NSPoint::new(24.0, win_h - 46.0),
-        NSSize::new(300.0, 28.0),
-    ));
-    hdr.setFont(Some(&NSFont::boldSystemFontOfSize(20.0)));
-    settings_panel.addSubview(&hdr);
-
-    let sub = NSTextField::labelWithString(
-        &NSString::from_str("Choose which modules appear in the macOS menu bar"),
-        mtm,
-    );
-    sub.setFrame(NSRect::new(
-        NSPoint::new(24.0, win_h - 68.0),
-        NSSize::new(480.0, 18.0),
-    ));
-    sub.setFont(Some(&NSFont::systemFontOfSize(12.0)));
-    sub.setTextColor(Some(&NSColor::secondaryLabelColor()));
-    settings_panel.addSubview(&sub);
-
     let make_chk = |title: &str, x: f64, y: f64, checked: bool| {
         let btn = unsafe {
             NSButton::checkboxWithTitle_target_action(
@@ -683,70 +564,35 @@ fn build_ui(mtm: MainThreadMarker, target: &AppController, cfg: &AppConfig) -> U
         btn
     };
 
-    let chk_cpu = make_chk("CPU Usage", 28.0, win_h - 118.0, cfg.menu_bar.cpu);
-    let chk_gpu = make_chk("GPU Usage", 28.0, win_h - 150.0, cfg.menu_bar.gpu);
-    let chk_ram = make_chk("Memory (RAM)", 28.0, win_h - 182.0, cfg.menu_bar.ram);
-    let chk_disk = make_chk("Disk Usage", 28.0, win_h - 214.0, cfg.menu_bar.disk);
-    let chk_net = make_chk("Network (Live + Data)", 28.0, win_h - 246.0, cfg.menu_bar.net);
+    let lbl = NSTextField::labelWithString(&NSString::from_str("Show in Menu Bar"), mtm);
+    lbl.setFrame(NSRect::new(NSPoint::new(24.0, win_h - 112.0), NSSize::new(240.0, 20.0)));
+    lbl.setFont(Some(&NSFont::boldSystemFontOfSize(13.0)));
+    settings_panel.addSubview(&lbl);
 
-    let chk_sensors = make_chk("Sensors", 320.0, win_h - 118.0, cfg.menu_bar.sensors);
-    let chk_battery = make_chk("Battery", 320.0, win_h - 150.0, cfg.menu_bar.battery);
-    let chk_bluetooth = make_chk("Bluetooth", 320.0, win_h - 182.0, cfg.menu_bar.bluetooth);
-    let chk_clock = make_chk("Clock", 320.0, win_h - 214.0, cfg.menu_bar.clock);
-    let chk_remote = make_chk("Remote API", 320.0, win_h - 246.0, cfg.menu_bar.remote);
+    let chk_cpu = make_chk("CPU %", 24.0, win_h - 148.0, cfg.menu_bar.cpu);
+    let chk_ram = make_chk("RAM %", 24.0, win_h - 180.0, cfg.menu_bar.ram);
+    let chk_net = make_chk("Network Speed (↓ ↑)", 24.0, win_h - 212.0, cfg.menu_bar.net);
+    let chk_battery = make_chk("Battery %", 260.0, win_h - 148.0, cfg.menu_bar.battery);
+    let chk_disk = make_chk("Disk %", 260.0, win_h - 180.0, cfg.menu_bar.disk);
+    let chk_gpu = make_chk("GPU %", 260.0, win_h - 212.0, cfg.menu_bar.gpu);
 
-    let opt_hdr = NSTextField::labelWithString(&NSString::from_str("Options"), mtm);
-    opt_hdr.setFrame(NSRect::new(
-        NSPoint::new(24.0, win_h - 300.0),
-        NSSize::new(200.0, 20.0),
-    ));
-    opt_hdr.setFont(Some(&NSFont::boldSystemFontOfSize(13.0)));
-    settings_panel.addSubview(&opt_hdr);
+    let opt_lbl = NSTextField::labelWithString(&NSString::from_str("Data Tracking"), mtm);
+    opt_lbl.setFrame(NSRect::new(NSPoint::new(24.0, win_h - 266.0), NSSize::new(240.0, 20.0)));
+    opt_lbl.setFont(Some(&NSFont::boldSystemFontOfSize(13.0)));
+    settings_panel.addSubview(&opt_lbl);
 
     let chk_group_helpers = make_chk(
-        "Group browser & app helper processes in Network Usage",
-        28.0,
-        win_h - 336.0,
+        "Group browser & app helper processes together",
+        24.0,
+        win_h - 302.0,
         cfg.net_group_helpers,
     );
-    chk_group_helpers.setFrame(NSRect::new(
-        NSPoint::new(28.0, win_h - 336.0),
-        NSSize::new(480.0, 24.0),
-    ));
-
-    let chk_remote_server = make_chk(
-        &format!(
-            "Enable local Remote JSON server (http://127.0.0.1:{}/metrics)",
-            cfg.remote_port
-        ),
-        28.0,
-        win_h - 368.0,
-        cfg.remote_enabled,
-    );
-    chk_remote_server.setFrame(NSRect::new(
-        NSPoint::new(28.0, win_h - 368.0),
-        NSSize::new(560.0, 24.0),
-    ));
-
-    let note = NSTextField::labelWithString(
-        &NSString::from_str(&format!(
-            "Data stored at:  {}/net_usage.json",
-            crate::config::app_support_dir().display()
-        )),
-        mtm,
-    );
-    note.setFrame(NSRect::new(
-        NSPoint::new(28.0, 82.0),
-        NSSize::new(660.0, 22.0),
-    ));
-    note.setFont(Some(&NSFont::monospacedSystemFontOfSize_weight(11.0, 0.0)));
-    note.setTextColor(Some(&NSColor::secondaryLabelColor()));
-    settings_panel.addSubview(&note);
+    chk_group_helpers.setFrame(NSRect::new(NSPoint::new(24.0, win_h - 302.0), NSSize::new(420.0, 24.0)));
 
     settings_panel.addSubview(&make_btn(
         mtm,
         "Quit Stats",
-        NSRect::new(NSPoint::new(28.0, 32.0), NSSize::new(112.0, 30.0)),
+        NSRect::new(NSPoint::new(24.0, 32.0), NSSize::new(112.0, 30.0)),
         target,
         sel!(onQuit:),
     ));
@@ -759,11 +605,7 @@ fn build_ui(mtm: MainThreadMarker, target: &AppController, cfg: &AppConfig) -> U
         ram_item,
         disk_item,
         net_item,
-        sensors_item,
         battery_item,
-        bluetooth_item,
-        clock_item,
-        remote_item,
         window,
         canvas,
         nav_buttons,
@@ -775,13 +617,8 @@ fn build_ui(mtm: MainThreadMarker, target: &AppController, cfg: &AppConfig) -> U
         chk_ram,
         chk_disk,
         chk_net,
-        chk_sensors,
         chk_battery,
-        chk_bluetooth,
-        chk_clock,
-        chk_remote,
         chk_group_helpers,
-        chk_remote_server,
     }
 }
 
@@ -809,7 +646,7 @@ fn is_checked(btn: &NSButton) -> bool {
     btn.state() == 1
 }
 
-const MENU_SUMMARY_LINES: usize = 10;
+const MENU_SUMMARY_LINES: usize = 8;
 
 fn create_persistent_status_menu(
     mtm: MainThreadMarker,
@@ -840,24 +677,13 @@ fn create_persistent_status_menu(
     let open_mi = unsafe {
         NSMenuItem::initWithTitle_action_keyEquivalent(
             mtm.alloc(),
-            &NSString::from_str("Open Details…"),
+            &NSString::from_str("Open Stats…"),
             Some(open_sel),
-            &NSString::from_str(""),
+            &NSString::from_str("o"),
         )
     };
     unsafe { open_mi.setTarget(Some(target)) };
     menu.addItem(&open_mi);
-
-    let dash_mi = unsafe {
-        NSMenuItem::initWithTitle_action_keyEquivalent(
-            mtm.alloc(),
-            &NSString::from_str("Open Dashboard…"),
-            Some(sel!(openDashboard:)),
-            &NSString::from_str("d"),
-        )
-    };
-    unsafe { dash_mi.setTarget(Some(target)) };
-    menu.addItem(&dash_mi);
 
     if include_net_actions {
         let rt_mi = unsafe {
@@ -870,24 +696,13 @@ fn create_persistent_status_menu(
         };
         unsafe { rt_mi.setTarget(Some(target)) };
         menu.addItem(&rt_mi);
-
-        let ra_mi = unsafe {
-            NSMenuItem::initWithTitle_action_keyEquivalent(
-                mtm.alloc(),
-                &NSString::from_str("Reset All-Time Data Usage"),
-                Some(sel!(onResetAll:)),
-                &NSString::from_str(""),
-            )
-        };
-        unsafe { ra_mi.setTarget(Some(target)) };
-        menu.addItem(&ra_mi);
     }
 
     let settings_mi = unsafe {
         NSMenuItem::initWithTitle_action_keyEquivalent(
             mtm.alloc(),
             &NSString::from_str("Settings…"),
-            Some(sel!(openSettingsTab:)),
+            Some(sel!(openSettings:)),
             &NSString::from_str(","),
         )
     };
@@ -929,9 +744,7 @@ fn update_status_item(
     }
     if let Some(btn) = handle.item.button(mtm) {
         btn.setTitle(&NSString::from_str(title));
-        btn.setFont(Some(&NSFont::monospacedDigitSystemFontOfSize_weight(
-            12.0, 0.0,
-        )));
+        btn.setFont(Some(&NSFont::monospacedDigitSystemFontOfSize_weight(12.0, 0.0)));
     }
     let lines: Vec<&str> = summary_text.lines().collect();
     for (idx, mi) in handle.summary_items.iter().enumerate() {
@@ -944,111 +757,46 @@ fn update_status_item(
     }
 }
 
-fn cpu_summary(s: &TelemetrySnapshot) -> String {
+fn cpu_menu(s: &TelemetrySnapshot) -> String {
     format!(
-        "CPU: {:.1}%  ({} cores)\nUser {:.1}%  •  Sys {:.1}%\nLoad {:.2} / {:.2} / {:.2}\nUptime {}",
+        "CPU: {:.1}%  ({} cores)\nUptime: {}",
         s.cpu.total_pct,
         s.cpu.logical_cores,
-        s.cpu.user_pct,
-        s.cpu.system_pct,
-        s.cpu.load_avg[0],
-        s.cpu.load_avg[1],
-        s.cpu.load_avg[2],
         format_duration(s.cpu.uptime_secs),
     )
 }
 
-fn gpu_summary(s: &TelemetrySnapshot) -> String {
+fn ram_menu(s: &TelemetrySnapshot) -> String {
     format!(
-        "GPU: {:.1}%  ({})\nRenderer {:.1}%  •  Tiler {:.1}%\nIn-Use {}",
-        s.gpu.utilization_pct,
-        s.gpu.name,
-        s.gpu.renderer_pct,
-        s.gpu.tiler_pct,
-        format_bytes(s.gpu.in_use_bytes),
-    )
-}
-
-fn ram_summary(s: &TelemetrySnapshot) -> String {
-    format!(
-        "RAM: {:.1}%  ({} / {})\nPressure: {}\nSwap: {} / {}",
+        "RAM: {:.1}% ({} / {})\nPressure: {}",
         s.ram.used_pct,
         format_bytes(s.ram.used_bytes),
         format_bytes(s.ram.total_bytes),
         s.ram.pressure_level,
-        format_bytes(s.ram.swap_used_bytes),
-        format_bytes(s.ram.swap_total_bytes),
     )
 }
 
-fn disk_summary(s: &TelemetrySnapshot) -> String {
-    format!(
-        "Disk: {:.1}% used ({} free)\nRead {}  •  Write {}",
-        s.disk.primary_used_pct,
-        format_bytes(s.disk.primary_free_bytes),
-        format_speed(s.disk.read_bps),
-        format_speed(s.disk.write_bps),
-    )
-}
-
-fn net_menu_summary(s: &TelemetrySnapshot) -> String {
+fn net_menu(s: &TelemetrySnapshot) -> String {
     let today_tot = s.net.today_total_in.saturating_add(s.net.today_total_out);
     let cum_tot = s
         .net
         .cumulative_total_in
         .saturating_add(s.net.cumulative_total_out);
     let mut out = format!(
-        "Net ({}) — {}\nLive: ↓ {}  ↑ {}\nToday: {}\nAll-Time: {}",
-        s.net.interface,
-        s.net.local_ip,
+        "Live: ↓ {}  ↑ {}\nToday: {}  •  All: {}",
         format_speed(s.net.download_bps),
         format_speed(s.net.upload_bps),
         format_bytes(today_tot),
         format_bytes(cum_tot),
     );
-    for app in s.net.apps.iter().take(4) {
+    let mut list = s.net.apps.clone();
+    list.sort_by(|a, b| b.today_total().cmp(&a.today_total()));
+    for app in list.iter().take(4) {
         out.push_str(&format!(
             "\n{} — {}",
             app.app_name,
-            format_bytes(app.cumulative_total())
+            format_bytes(app.today_total())
         ));
     }
     out
-}
-
-fn sensors_summary(s: &TelemetrySnapshot) -> String {
-    format!("Thermal: {}\nSensors: {}", s.sensors.thermal_state, s.sensors.readings.len())
-}
-
-fn battery_summary(s: &TelemetrySnapshot) -> String {
-    if !s.battery.present {
-        return "AC Power (no battery)".to_string();
-    }
-    format!(
-        "Battery: {:.0}% ({})\nHealth: {}\nCycles: {}",
-        s.battery.level_pct,
-        s.battery.state,
-        s.battery.health_pct.map(|v| format!("{:.1}%", v)).unwrap_or_else(|| "N/A".to_string()),
-        s.battery.cycle_count.map(|v| v.to_string()).unwrap_or_else(|| "N/A".to_string()),
-    )
-}
-
-fn bluetooth_summary(s: &TelemetrySnapshot) -> String {
-    format!(
-        "Bluetooth: {}\nConnected: {}",
-        if s.bluetooth.powered_on { "On" } else { "Off" },
-        s.bluetooth.connected_count
-    )
-}
-
-fn clock_summary(s: &TelemetrySnapshot) -> String {
-    format!("{}\n{}\n{}", s.clock.local_time, s.clock.local_date, s.clock.utc_time)
-}
-
-fn remote_summary(s: &TelemetrySnapshot) -> String {
-    format!(
-        "Remote API: {}\n{}",
-        if s.remote.running { "Running" } else { "Stopped" },
-        s.remote.bind_addr
-    )
 }

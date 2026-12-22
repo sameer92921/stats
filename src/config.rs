@@ -27,7 +27,7 @@ impl Default for ModuleToggle {
             disk: false,
             net: true,
             sensors: false,
-            battery: true,
+            battery: false,
             bluetooth: false,
             clock: false,
             remote: false,

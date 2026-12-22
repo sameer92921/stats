@@ -106,6 +106,7 @@ pub struct NetReader {
     prev_iface_bytes: Option<(u64, u64, Instant)>,
     prev_procs: HashMap<String, ProcCounter>,
     seeded_initial: bool,
+    last_nettop_time: Option<Instant>,
     last_save: Instant,
     tick: u32,
     interface: String,
@@ -133,6 +134,7 @@ impl NetReader {
             prev_iface_bytes: None,
             prev_procs: HashMap::new(),
             seeded_initial: had_existing,
+            last_nettop_time: None,
             last_save: Instant::now(),
             tick: 0,
             interface,
@@ -159,6 +161,9 @@ impl NetReader {
 
     pub fn reset_all(&mut self) {
         self.store = PersistedNetUsage::default();
+        self.prev_procs.clear();
+        self.last_rates.clear();
+        self.last_nettop_time = None;
         self.seeded_initial = true;
         self.save_now();
     }
@@ -172,30 +177,35 @@ impl NetReader {
 
         let now = Instant::now();
         let (total_in_bytes, total_out_bytes) = read_interface_bytes(&self.interface);
-        let (download_bps, upload_bps) = match self.prev_iface_bytes {
+        let (download_bps, upload_bps, iface_din, iface_dout) = match self.prev_iface_bytes {
             Some((prev_in, prev_out, prev_t)) => {
                 let dt = now.duration_since(prev_t).as_secs_f64();
+                let d_in = total_in_bytes.saturating_sub(prev_in);
+                let d_out = total_out_bytes.saturating_sub(prev_out);
                 if dt > 0.1 {
-                    let din = total_in_bytes.saturating_sub(prev_in) as f64 / dt;
-                    let dout = total_out_bytes.saturating_sub(prev_out) as f64 / dt;
-                    (din, dout)
+                    (d_in as f64 / dt, d_out as f64 / dt, d_in, d_out)
                 } else {
-                    (0.0, 0.0)
+                    (0.0, 0.0, d_in, d_out)
                 }
             }
-            None => (0.0, 0.0),
+            None => (0.0, 0.0, 0, 0),
         };
         self.prev_iface_bytes = Some((total_in_bytes, total_out_bytes, now));
 
         let today = Local::now().format("%Y-%m-%d").to_string();
         let ts = Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
 
-        // Poll nettop every tick (or every 2nd tick to keep CPU usage ultra-low)
+        // Poll nettop every 2nd tick to keep CPU usage ultra-low
         let should_poll_nettop = self.tick % 2 == 0 || self.prev_procs.is_empty();
         self.tick = self.tick.wrapping_add(1);
 
         if should_poll_nettop {
-            self.poll_nettop(group_helpers, &today, &ts, 2.0);
+            let dt = self
+                .last_nettop_time
+                .map(|t| now.duration_since(t).as_secs_f64().max(0.5))
+                .unwrap_or(2.0);
+            self.last_nettop_time = Some(now);
+            self.poll_nettop(group_helpers, &today, &ts, dt, iface_din, iface_dout);
         }
 
         if self.last_save.elapsed().as_secs() >= 15 {
@@ -309,18 +319,41 @@ impl NetReader {
         }
     }
 
-    fn poll_nettop(&mut self, group_helpers: bool, today: &str, ts: &str, approx_dt: f64) {
+    fn poll_nettop(
+        &mut self,
+        group_helpers: bool,
+        today: &str,
+        ts: &str,
+        elapsed_secs: f64,
+        _iface_din: u64,
+        _iface_dout: u64,
+    ) {
+        // Filter strictly to Wi-Fi and Wired interfaces to exclude loopback (127.0.0.1)
+        // IPC traffic and VPN tunnel double-counting.
         let Some(out) = run_cmd(
             "/usr/bin/nettop",
-            &["-P", "-L", "1", "-n", "-x", "-J", "bytes_in,bytes_out"],
+            &[
+                "-t",
+                "wifi",
+                "-t",
+                "wired",
+                "-P",
+                "-L",
+                "1",
+                "-n",
+                "-x",
+                "-J",
+                "bytes_in,bytes_out",
+            ],
         ) else {
             return;
         };
 
-        let mut cur_procs: HashMap<String, ProcCounter> = HashMap::new();
+        let is_first_baseline = self.prev_procs.is_empty();
         let mut rates_by_app: HashMap<String, (f64, f64)> = HashMap::new();
         let mut running_by_app: HashMap<String, bool> = HashMap::new();
         let mut deltas_by_app: HashMap<String, (u64, u64)> = HashMap::new();
+        let mut seen_keys = std::collections::HashSet::new();
 
         for line in out.lines().skip(1) {
             let trimmed = line.trim();
@@ -342,43 +375,61 @@ impl NetReader {
             running_by_app.insert(app_name.clone(), true);
 
             let key = proc_id_raw.to_string();
-            cur_procs.insert(key.clone(), ProcCounter { bytes_in, bytes_out });
+            seen_keys.insert(key.clone());
 
             let (din, dout) = if let Some(prev) = self.prev_procs.get(&key) {
-                let d_in = if bytes_in >= prev.bytes_in {
-                    bytes_in - prev.bytes_in
-                } else {
-                    bytes_in
-                };
-                let d_out = if bytes_out >= prev.bytes_out {
-                    bytes_out - prev.bytes_out
-                } else {
-                    bytes_out
-                };
+                // Only count positive increases from the persistent high-water mark.
+                // Never treat a temporary counter dip as a full fresh download!
+                let d_in = bytes_in.saturating_sub(prev.bytes_in);
+                let d_out = bytes_out.saturating_sub(prev.bytes_out);
                 (d_in, d_out)
-            } else if !self.seeded_initial {
-                // First ever run: seed current running processes' totals so data shows immediately
-                (bytes_in, bytes_out)
-            } else if !self.prev_procs.is_empty() {
-                // New process appeared after startup: count its bytes!
+            } else if !self.seeded_initial && is_first_baseline {
+                // First ever launch (empty store): seed real current Wi-Fi/Wired totals once.
                 (bytes_in, bytes_out)
             } else {
-                // Existing store loaded on restart: baseline first poll so we don't double-count
+                // Always baseline newly seen PIDs on first observation so we never
+                // double-count historical socket bytes when a PID flickers in nettop.
                 (0, 0)
             };
+
+            // Persist high-water mark per PID so temporary omissions in nettop never double-count!
+            let updated = match self.prev_procs.get(&key) {
+                Some(prev) => ProcCounter {
+                    bytes_in: prev.bytes_in.max(bytes_in),
+                    bytes_out: prev.bytes_out.max(bytes_out),
+                },
+                None => ProcCounter {
+                    bytes_in,
+                    bytes_out,
+                },
+            };
+            self.prev_procs.insert(key, updated);
 
             if din > 0 || dout > 0 {
                 let entry = deltas_by_app.entry(app_name.clone()).or_insert((0, 0));
                 entry.0 = entry.0.saturating_add(din);
                 entry.1 = entry.1.saturating_add(dout);
 
-                if approx_dt > 0.0 && (self.seeded_initial || !self.prev_procs.is_empty()) {
+                if elapsed_secs > 0.1 && !is_first_baseline {
                     let rate_entry = rates_by_app.entry(app_name).or_insert((0.0, 0.0));
-                    rate_entry.0 += din as f64 / approx_dt;
-                    rate_entry.1 += dout as f64 / approx_dt;
+                    rate_entry.0 += din as f64 / elapsed_secs;
+                    rate_entry.1 += dout as f64 / elapsed_secs;
                 }
             }
         }
+
+        // Only prune PIDs from prev_procs once the OS confirms the process has actually exited.
+        self.prev_procs.retain(|key, _| {
+            if seen_keys.contains(key) {
+                return true;
+            }
+            if let Some(idx) = key.rfind('.') {
+                if let Ok(pid) = key[idx + 1..].parse::<libc::pid_t>() {
+                    return unsafe { libc::kill(pid, 0) } == 0;
+                }
+            }
+            false
+        });
 
         for (app, (din, dout)) in deltas_by_app {
             self.store
@@ -396,7 +447,6 @@ impl NetReader {
         }
 
         self.seeded_initial = true;
-        self.prev_procs = cur_procs;
         self.last_rates = rates_by_app;
         self.last_running = running_by_app;
     }
